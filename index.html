@@ -1,0 +1,568 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Minecraft JSON Editor</title>
+<style>
+    /* VSCode Dark+ Theme & Layout */
+    :root {
+        --bg-main: #1e1e1e;
+        --bg-side: #252526;
+        --bg-activity: #333333;
+        --fg-main: #d4d4d4;
+        --color-key: #9cdcfe;
+        --color-string: #ce9178;
+        --color-number: #b5cea8;
+        --color-boolean: #569cd6;
+        --color-bracket: #ffd700;
+        --accent: #007acc;
+        --hover-bg: #2a2d2e;
+    }
+
+    * {
+        box-sizing: border-box;
+    }
+
+    body {
+        margin: 0;
+        padding: 0;
+        background-color: var(--bg-main);
+        color: var(--fg-main);
+        font-family: 'Consolas', 'Courier New', monospace;
+        font-size: 14px;
+        height: 100vh;
+        display: flex;
+        overflow: hidden;
+    }
+
+    /* Layout structure */
+    .activity-bar {
+        width: 50px;
+        background-color: var(--bg-activity);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        padding-top: 10px;
+        z-index: 10;
+    }
+
+    .activity-icon {
+        width: 100%;
+        padding: 15px 0;
+        text-align: center;
+        cursor: pointer;
+        font-size: 20px;
+        color: #858585;
+        transition: color 0.2s;
+    }
+
+    .activity-icon:hover, .activity-icon.active {
+        color: #fff;
+        border-left: 2px solid var(--accent);
+    }
+
+    .sidebar {
+        width: 250px;
+        background-color: var(--bg-side);
+        display: flex;
+        flex-direction: column;
+        border-right: 1px solid #3c3c3c;
+    }
+
+    .sidebar-header {
+        padding: 15px;
+        font-size: 12px;
+        text-transform: uppercase;
+        letter-spacing: 1px;
+        color: #ccc;
+    }
+
+    .sidebar-content {
+        padding: 10px 15px;
+        flex: 1;
+        overflow-y: auto;
+    }
+
+    .editor-container {
+        flex: 1;
+        overflow: auto;
+        padding: 20px 20px 50px 20px;
+        position: relative;
+    }
+
+    /* UI Components */
+    .btn {
+        display: block;
+        width: 100%;
+        padding: 8px;
+        background-color: var(--accent);
+        color: white;
+        border: none;
+        border-radius: 3px;
+        cursor: pointer;
+        margin-bottom: 10px;
+        font-size: 13px;
+        text-align: center;
+    }
+
+    .btn:hover { background-color: #005f9e; }
+    
+    .btn-secondary { background-color: #4d4d4d; }
+    .btn-secondary:hover { background-color: #5d5d5d; }
+
+    input[type="file"] { display: none; }
+
+    .uuid-box {
+        background: #1e1e1e;
+        border: 1px solid #3c3c3c;
+        padding: 8px;
+        width: 100%;
+        color: var(--color-string);
+        font-family: monospace;
+        margin-bottom: 10px;
+        text-align: center;
+    }
+
+    /* Editor Syntax & Structure */
+    .code-line {
+        display: flex;
+        align-items: flex-start;
+        line-height: 1.6;
+        white-space: pre-wrap;
+        word-break: break-all;
+    }
+
+    .code-line:hover {
+        background-color: var(--hover-bg);
+    }
+
+    .indent {
+        display: inline-block;
+        width: 24px;
+        flex-shrink: 0;
+    }
+
+    .quote { color: #d4d4d4; }
+    .bracket { color: var(--color-bracket); }
+
+    .json-key { color: var(--color-key); }
+    .json-string { color: var(--color-string); }
+    .json-number { color: var(--color-number); }
+    .json-boolean { color: var(--color-boolean); }
+    .json-null { color: var(--color-boolean); font-weight: bold; }
+
+    /* Content Editable styles */
+    [contenteditable="true"] {
+        outline: none;
+        border-bottom: 1px dashed transparent;
+        min-width: 5px;
+        display: inline-block;
+        transition: border-bottom 0.2s, background-color 0.2s;
+    }
+
+    [contenteditable="true"]:focus {
+        border-bottom: 1px dashed var(--accent);
+        background-color: rgba(0, 122, 204, 0.3); /* VSCode selection like */
+    }
+
+    /* Block Actions (Duplicate / Delete) */
+    .actions {
+        display: none;
+        margin-left: 15px;
+        user-select: none;
+    }
+
+    .code-line:hover > .actions {
+        display: inline-flex;
+        gap: 5px;
+    }
+
+    .action-btn {
+        background: none;
+        border: none;
+        color: #858585;
+        cursor: pointer;
+        font-size: 14px;
+        padding: 0 4px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+    }
+
+    .action-btn:hover { color: #fff; }
+    .action-btn.del:hover { color: #f48771; }
+
+    /* Children container */
+    .children {
+        display: flex;
+        flex-direction: column;
+    }
+
+    /* Toast Notification */
+    #toast {
+        position: fixed;
+        bottom: 20px;
+        right: 20px;
+        background: var(--accent);
+        color: white;
+        padding: 10px 20px;
+        border-radius: 4px;
+        opacity: 0;
+        transition: opacity 0.3s;
+        pointer-events: none;
+        z-index: 100;
+    }
+</style>
+</head>
+<body>
+
+    <div class="activity-bar">
+        <div class="activity-icon active" onclick="switchTab('explorer')" title="エクスプローラー">📁</div>
+        <div class="activity-icon" onclick="switchTab('tools')" title="UUIDジェネレーター">🔑</div>
+    </div>
+
+    <div class="sidebar">
+        <div id="tab-explorer">
+            <div class="sidebar-header">エクスプローラー</div>
+            <div class="sidebar-content">
+                <label class="btn">
+                    ファイルを開く
+                    <input type="file" id="fileInput" accept=".json">
+                </label>
+                <button class="btn btn-secondary" onclick="saveFile()">ファイルを保存</button>
+                <div style="margin-top: 20px; font-size: 12px; color: #858585;">
+                    <p>※ 「"」の間の文字列（キーと値）、および数値や真偽値のみ編集可能です。</p>
+                    <p>※ 行にマウスを乗せると、右側に「複製(📑)」と「削除(🗑️)」ボタンが表示されます。</p>
+                </div>
+            </div>
+        </div>
+
+        <div id="tab-tools" style="display: none;">
+            <div class="sidebar-header">UUID ジェネレーター</div>
+            <div class="sidebar-content">
+                <input type="text" id="uuid-display" class="uuid-box" readonly value="---">
+                <button class="btn" onclick="generateAndCopyUUID()">生成してコピー</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="editor-container" id="editor-container">
+        </div>
+
+    <div id="toast">コピーしました</div>
+
+<script>
+    // --- 状態管理 ---
+    let jsonTree = null;
+    let idToNode = {};
+    let idToParent = {};
+
+    // 初期データのテンプレート (マイクラのエンティティの例)
+    const initialJSON = {
+        "format_version": "1.20.0",
+        "minecraft:entity": {
+            "description": {
+                "identifier": "custom:mob",
+                "is_spawnable": true,
+                "is_summonable": true,
+                "is_experimental": false
+            },
+            "components": {
+                "minecraft:health": {
+                    "value": 10,
+                    "max": 10
+                },
+                "minecraft:movement": {
+                    "value": 0.25
+                }
+            }
+        }
+    };
+
+    // ランダムなIDを生成
+    function generateId() {
+        return Math.random().toString(36).substr(2, 9);
+    }
+
+    // JSONをAST（抽象構文木）のようなツリー構造に変換する
+    function parseToTree(data, key = null) {
+        let node = { id: generateId(), key: key };
+        
+        if (data === null) {
+            node.type = 'null';
+            node.value = null;
+        } else if (Array.isArray(data)) {
+            node.type = 'array';
+            node.children = data.map(item => parseToTree(item, null));
+        } else if (typeof data === 'object') {
+            node.type = 'object';
+            node.children = Object.keys(data).map(k => parseToTree(data[k], k));
+        } else {
+            node.type = typeof data; // 'string', 'number', 'boolean'
+            node.value = data;
+        }
+        return node;
+    }
+
+    // ツリー構造を元のJSON（JavaScriptオブジェクト）に戻す
+    function treeToJson(node) {
+        if (node.type === 'object') {
+            let obj = {};
+            node.children.forEach(child => {
+                obj[child.key] = treeToJson(child);
+            });
+            return obj;
+        } else if (node.type === 'array') {
+            return node.children.map(child => treeToJson(child));
+        } else if (node.type === 'number') {
+            return Number(node.value) || 0;
+        } else if (node.type === 'boolean') {
+            return node.value === 'true' || node.value === true;
+        } else {
+            return node.value;
+        }
+    }
+
+    // 高速アクセスのためのインデックスを再構築
+    function rebuildIndex(node = jsonTree, parent = null) {
+        if (node === jsonTree) {
+            idToNode = {};
+            idToParent = {};
+        }
+        idToNode[node.id] = node;
+        idToParent[node.id] = parent;
+        if (node.children) {
+            node.children.forEach(child => rebuildIndex(child, node));
+        }
+    }
+
+    // --- HTML描画エンジン ---
+    function escapeHtml(text) {
+        if (text === null || text === undefined) return '';
+        return text.toString().replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+
+    function renderNode(node, indentLevel, isLast) {
+        let html = '';
+        let indentStr = '<span class="indent"></span>'.repeat(indentLevel);
+        let comma = isLast ? '' : ',';
+
+        html += `<div class="code-line" data-id="${node.id}">`;
+        
+        // キーの描画
+        if (node.key !== null) {
+            html += `${indentStr}<span class="quote">"</span><span class="json-key" contenteditable="true" oninput="updateKey('${node.id}', this.innerText)">${escapeHtml(node.key)}</span><span class="quote">"</span>: `;
+        } else {
+            html += `${indentStr}`;
+        }
+
+        // 値の描画
+        if (node.type === 'object' || node.type === 'array') {
+            let openBr = node.type === 'object' ? '{' : '[';
+            let closeBr = node.type === 'object' ? '}' : ']';
+            
+            html += `<span class="bracket">${openBr}</span>`;
+            
+            // ルート要素以外なら複製・削除ボタンを表示
+            if (indentLevel > 0) {
+                html += `<div class="actions">
+                            <button class="action-btn" onclick="duplicateNode('${node.id}')" title="ブロックを複製">📑</button>
+                            <button class="action-btn del" onclick="deleteNode('${node.id}')" title="削除">🗑️</button>
+                         </div>`;
+            }
+            html += `</div>`; // .code-line
+            
+            // 子要素
+            html += `<div class="children">`;
+            node.children.forEach((child, index) => {
+                html += renderNode(child, indentLevel + 1, index === node.children.length - 1);
+            });
+            html += `</div>`;
+            
+            // 閉じカッコ
+            html += `<div class="code-line">${indentStr}<span class="bracket">${closeBr}</span>${comma}</div>`;
+        } else {
+            // プリミティブ値
+            if (node.type === 'string') {
+                html += `<span class="quote">"</span><span class="json-string" contenteditable="true" oninput="updateValue('${node.id}', this.innerText)">${escapeHtml(node.value)}</span><span class="quote">"</span>`;
+            } else if (node.type === 'number') {
+                html += `<span class="json-number" contenteditable="true" oninput="updateValue('${node.id}', this.innerText)">${node.value}</span>`;
+            } else if (node.type === 'boolean') {
+                html += `<span class="json-boolean" contenteditable="true" oninput="updateValue('${node.id}', this.innerText)">${node.value}</span>`;
+            } else if (node.type === 'null') {
+                html += `<span class="json-null">null</span>`;
+            }
+            
+            html += `${comma}`;
+            
+            if (indentLevel > 0) {
+                html += `<div class="actions">
+                            <button class="action-btn" onclick="duplicateNode('${node.id}')" title="複製">📑</button>
+                            <button class="action-btn del" onclick="deleteNode('${node.id}')" title="削除">🗑️</button>
+                         </div>`;
+            }
+            html += `</div>`; // .code-line
+        }
+        
+        return html;
+    }
+
+    function renderAll() {
+        const container = document.getElementById('editor-container');
+        container.innerHTML = renderNode(jsonTree, 0, true);
+    }
+
+    // --- エディタ操作 ---
+    // 入力イベントでデータを即時更新（再描画はしない）
+    window.updateKey = function(id, newKey) {
+        if (idToNode[id]) idToNode[id].key = newKey;
+    };
+
+    window.updateValue = function(id, newValue) {
+        if (idToNode[id]) idToNode[id].value = newValue;
+    };
+
+    // ノードの深いコピー（IDを振り直す）
+    function cloneNodeData(node) {
+        let cloned = { ...node, id: generateId() };
+        if (cloned.children) {
+            cloned.children = cloned.children.map(cloneNodeData);
+        }
+        return cloned;
+    }
+
+    // 複製
+    window.duplicateNode = function(id) {
+        let node = idToNode[id];
+        let parent = idToParent[id];
+        if (!parent) return;
+
+        let cloned = cloneNodeData(node);
+        
+        // オブジェクトのプロパティを複製する場合、キー名が重複しないようにする
+        if (parent.type === 'object') {
+            cloned.key = cloned.key + "_copy";
+        }
+
+        let index = parent.children.indexOf(node);
+        parent.children.splice(index + 1, 0, cloned);
+        
+        rebuildIndex();
+        renderAll();
+    };
+
+    // 削除
+    window.deleteNode = function(id) {
+        let parent = idToParent[id];
+        if (!parent) return;
+
+        let index = parent.children.findIndex(n => n.id === id);
+        if (index > -1) {
+            parent.children.splice(index, 1);
+        }
+
+        rebuildIndex();
+        renderAll();
+    };
+
+    // --- ペーストやエンターキーの制御 ---
+    document.getElementById('editor-container').addEventListener('keydown', function(e) {
+        // contenteditableでの改行を防止（JSON構造を破壊しないため）
+        if (e.target.isContentEditable && e.key === 'Enter') {
+            e.preventDefault();
+        }
+    });
+
+    document.getElementById('editor-container').addEventListener('paste', function(e) {
+        if (e.target.isContentEditable) {
+            e.preventDefault();
+            // HTMLフォーマットを剥がしてプレーンテキストのみを挿入
+            let text = (e.originalEvent || e).clipboardData.getData('text/plain');
+            document.execCommand('insertText', false, text);
+        }
+    });
+
+    // --- ファイル操作 ---
+    document.getElementById('fileInput').addEventListener('change', function(e) {
+        const file = e.target.files[0];
+        if (!file) return;
+
+        const reader = new FileReader();
+        reader.onload = function(e) {
+            try {
+                const parsed = JSON.parse(e.target.result);
+                jsonTree = parseToTree(parsed);
+                rebuildIndex();
+                renderAll();
+            } catch (err) {
+                alert("JSONの読み込みに失敗しました。正しいJSONファイルか確認してください。\n" + err.message);
+            }
+        };
+        reader.readAsText(file);
+    });
+
+    window.saveFile = function() {
+        try {
+            const outputObj = treeToJson(jsonTree);
+            const jsonStr = JSON.stringify(outputObj, null, 2);
+            const blob = new Blob([jsonStr], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'behavior_or_resource.json';
+            a.click();
+            URL.revokeObjectURL(url);
+        } catch (err) {
+            alert("保存に失敗しました。構造にエラーがないか確認してください。");
+        }
+    };
+
+    // --- ツール機能 (UUID) ---
+    function generateUUID() {
+        return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
+            var r = Math.random() * 16 | 0, v = c === 'x' ? r : (r & 0x3 | 0x8);
+            return v.toString(16);
+        });
+    }
+
+    window.generateAndCopyUUID = function() {
+        const uuid = generateUUID();
+        document.getElementById('uuid-display').value = uuid;
+        navigator.clipboard.writeText(uuid).then(() => {
+            showToast("UUIDを生成してコピーしました");
+        });
+    };
+
+    // --- UI制御 ---
+    window.switchTab = function(tabName) {
+        document.querySelectorAll('.activity-icon').forEach(el => el.classList.remove('active'));
+        document.getElementById('tab-explorer').style.display = 'none';
+        document.getElementById('tab-tools').style.display = 'none';
+
+        if (tabName === 'explorer') {
+            document.getElementById('tab-explorer').style.display = 'block';
+            document.querySelectorAll('.activity-icon')[0].classList.add('active');
+        } else {
+            document.getElementById('tab-tools').style.display = 'block';
+            document.querySelectorAll('.activity-icon')[1].classList.add('active');
+            document.getElementById('uuid-display').value = generateUUID();
+        }
+    };
+
+    function showToast(msg) {
+        const toast = document.getElementById('toast');
+        toast.innerText = msg;
+        toast.style.opacity = 1;
+        setTimeout(() => { toast.style.opacity = 0; }, 2000);
+    }
+
+    // --- 初期化 ---
+    jsonTree = parseToTree(initialJSON);
+    rebuildIndex();
+    renderAll();
+
+</script>
+</body>
+</html>
